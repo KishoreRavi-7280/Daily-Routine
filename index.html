@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Daily Routine — Checklist</title>
+<style>
+  :root{
+    --bg:#0b1020;
+    --card:#0f1724;
+    --muted:#9aa6b2;
+    --accent:#22c55e;
+    --glass: rgba(255,255,255,0.03);
+  }
+  html,body{height:100%;margin:0;font-family:Inter,system-ui,Arial,sans-serif;background:linear-gradient(180deg,#050515, #071020);color:#fff}
+  .wrap{max-width:760px;margin:0 auto;padding:18px;box-sizing:border-box}
+  header{display:flex;align-items:center;justify-content:space-between;gap:12px}
+  h1{margin:0;font-size:20px}
+  .lead{color:var(--muted);font-size:13px;margin-top:6px}
+  .controls{display:flex;gap:8px;flex-wrap:wrap}
+  button{background:var(--accent);border:0;color:#022;padding:9px 12px;border-radius:10px;font-weight:700;cursor:pointer}
+  button.ghost{background:transparent;border:1px solid rgba(255,255,255,0.06);color:#fff}
+  .card{background:linear-gradient(180deg,var(--card),#0d1115);padding:12px;border-radius:12px;margin-top:14px;border:1px solid rgba(255,255,255,0.03)}
+  .row{display:flex;align-items:center;gap:12px}
+  .task{display:flex;align-items:center;gap:14px;padding:12px;border-radius:10px;background:var(--glass);margin-bottom:10px}
+  .time{width:72px;font-size:13px;color:var(--muted);flex-shrink:0}
+  .title{flex:1;font-weight:600}
+  .small{font-size:13px;color:var(--muted)}
+  .done{opacity:0.55;text-decoration:line-through}
+  footer{color:var(--muted);font-size:12px;margin-top:12px;text-align:center}
+  @media (max-width:420px){
+    h1{font-size:18px}
+    .time{width:64px}
+    button{padding:8px 10px}
+  }
+</style>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect fill='%2322c55e' width='100' height='100' rx='18'/%3E%3Ctext x='50' y='58' font-size='48' font-family='sans-serif' fill='%23000500' text-anchor='middle'%3E✓%3C/text%3E%3C/svg%3E">
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Daily Routine — Checklist</h1>
+      <div class="lead">Sunday = rest day. Enable reminders once to allow sound & notifications.</div>
+    </div>
+    <div class="controls">
+      <button id="enableBtn">Enable Reminders</button>
+      <button id="installBtn" class="ghost" style="display:none">Install</button>
+    </div>
+  </header>
+
+  <section class="card" id="mainCard">
+    <div class="row" style="justify-content:space-between;margin-bottom:8px">
+      <div>
+        <strong id="dateLabel">Today</strong>
+        <div class="small" id="dowLabel"></div>
+      </div>
+      <div class="small">Reminders: <span id="remindersStatus">OFF</span></div>
+    </div>
+
+    <div id="taskList"></div>
+
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">
+      <button id="markAll" class="ghost">Mark All Done</button>
+      <button id="resetAll" class="ghost">Reset</button>
+      <button id="testBeep" class="ghost">Test Beep</button>
+      <label style="margin-left:auto" class="small">Sound <input type="checkbox" id="soundToggle" checked></label>
+    </div>
+  </section>
+
+  <footer>
+    Mobile-first — Add to home screen for better persistence. Background alarms depend on browser & OS.
+  </footer>
+</div>
+
+<script>
+/* -------------------------
+   Routine data (same order)
+   ------------------------- */
+const ROUTINE = [
+  ["04:00","Wake Up + Prayer (30 min)"],
+  ["04:30","Meditation (15 min)"],
+  ["04:45","Workout (45 min)"],
+  ["05:30","Relax (30 min)"],
+  ["06:00","Study (3 hours)"],
+  ["09:00","Rest (2 hours)"],
+  ["11:00","Practice what you learned (2 hours)"],
+  ["13:00","Shoot + Edit Instagram Videos (2 hours)"],
+  ["15:00","Eat (30 min)"],
+  ["15:30","Prayer (1 hour)"],
+  ["16:30","Rest (20 min)"],
+  ["16:50","Communication Learning (30 min)"],
+  ["17:20","Interview Practice (40 min)"],
+  ["18:00","Rest (1 hour)"],
+  ["19:00","Read 3 pages (15 min)"],
+  ["19:15","Learning Session (1 hour)"],
+  ["20:15","Practice (30 min)"],
+  ["20:45","Cook + Eat"],
+  ["21:30","Sleep (6 hours)"]
+];
+
+const LS_KEY = 'routine_checklist_v1';
+let checklist = loadChecklist();
+const taskListEl = document.getElementById('taskList');
+const remindersStatus = document.getElementById('remindersStatus');
+const enableBtn = document.getElementById('enableBtn');
+const installBtn = document.getElementById('installBtn');
+const soundToggle = document.getElementById('soundToggle');
+const testBeepBtn = document.getElementById('testBeep');
+
+let audioCtx = null;
+let lastFired = {}; // avoid duplicate in the same minute
+let remindersEnabled = false;
+let pendingInstall = null;
+
+/* Render date & weekday */
+function renderDate(){
+  const now = new Date();
+  document.getElementById('dateLabel').textContent = now.toLocaleDateString(undefined,{weekday:'long', month:'short', day:'numeric'});
+  document.getElementById('dowLabel').textContent = now.toLocaleTimeString(undefined,{hour:'2-digit',minute:'2-digit'});
+}
+setInterval(renderDate, 60*1000);
+renderDate();
+
+/* build UI */
+function buildUI(){
+  taskListEl.innerHTML = '';
+  ROUTINE.forEach((it, i) => {
+    const [time, title] = it;
+    const done = !!checklist[i];
+    const div = document.createElement('div');
+    div.className = 'task' + (done ? ' done' : '');
+    div.id = 'task-' + i;
+    div.innerHTML = `
+      <div class="time">${time}</div>
+      <div class="title">${title}</div>
+      <label class="small">Done <input type="checkbox" data-i="${i}" ${done ? 'checked' : ''}></label>
+    `;
+    taskListEl.appendChild(div);
+  });
+
+  // checkbox listeners
+  document.querySelectorAll('input[type=checkbox][data-i]').forEach(cb=>{
+    cb.onchange = () => {
+      const idx = Number(cb.dataset.i);
+      checklist[idx] = cb.checked;
+      saveChecklist();
+      document.getElementById('task-'+idx).classList.toggle('done', cb.checked);
+    };
+  });
+}
+buildUI();
+
+/* localStorage helpers */
+function loadChecklist(){
+  try {
+    const s = localStorage.getItem(LS_KEY);
+    if(!s) return Array(ROUTINE.length).fill(false);
+    const parsed = JSON.parse(s);
+    if(!Array.isArray(parsed) || parsed.length !== ROUTINE.length) return Array(ROUTINE.length).fill(false);
+    return parsed;
+  } catch(e){ return Array(ROUTINE.length).fill(false); }
+}
+function saveChecklist(){ localStorage.setItem(LS_KEY, JSON.stringify(checklist)); }
+
+/* Controls */
+document.getElementById('markAll').onclick = ()=>{
+  checklist = checklist.map(()=>true); saveChecklist(); buildUI();
+};
+document.getElementById('resetAll').onclick = ()=>{
+  checklist = checklist.map(()=>false); saveChecklist(); buildUI();
+};
+testBeepBtn.onclick = ()=>{ playBeep(1000,0.3,700); setTimeout(()=>playBeep(720,0.22,500),900); };
+
+/* WebAudio beep */
+function ensureAudio(){
+  if(audioCtx) return;
+  audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+}
+function playBeep(freq=880, gain=0.2, duration=800){
+  if(!soundToggle.checked) return;
+  ensureAudio();
+  if(audioCtx.state === 'suspended') audioCtx.resume();
+  const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+  o.type = 'sine'; o.frequency.value = freq;
+  g.gain.setValueAtTime(0, audioCtx.currentTime);
+  g.gain.linearRampToValueAtTime(gain, audioCtx.currentTime + 0.02);
+  g.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + duration/1000);
+  o.connect(g); g.connect(audioCtx.destination);
+  o.start();
+  setTimeout(()=>{ try{o.stop()}catch(e){} }, duration + 60);
+}
+
+/* Notifications permission handler */
+async function requestPermissions(){
+  ensureAudio();
+  if ('Notification' in window) {
+    const p = await Notification.requestPermission();
+    remindersEnabled = (p === 'granted');
+    remindersStatus.textContent = remindersEnabled ? 'ON' : 'OFF';
+    enableBtn.textContent = remindersEnabled ? 'Reminders ON' : 'Enable Reminders';
+  } else {
+    remindersEnabled = false;
+  }
+}
+enableBtn.addEventListener('click', async ()=>{
+  await requestPermissions();
+  // resume audio context on user gesture
+  if(audioCtx && audioCtx.state === 'suspended') try { await audioCtx.resume(); } catch(e){}
+});
+
+/* Install prompt */
+window.addEventListener('beforeinstallprompt', (e)=>{
+  e.preventDefault(); pendingInstall = e; installBtn.style.display = 'inline-block';
+});
+installBtn.addEventListener('click', async ()=>{
+  if(!pendingInstall) return;
+  pendingInstall.prompt();
+  const choice = await pendingInstall.userChoice;
+  pendingInstall = null; installBtn.style.display = 'none';
+});
+
+/* Scheduling & firing reminders */
+function nowHHMM(d=new Date()){
+  return String(d.getHours()).padStart(2,'0') + ':' + String(d.getMinutes()).padStart(2,'0');
+}
+function isSunday(d=new Date()){ return d.getDay() === 0; }
+
+function startLoop(){
+  setInterval(()=> {
+    const now = new Date();
+    if(isSunday(now)) return; // skip Sundays
+    const hhmm = nowHHMM(now);
+    ROUTINE.forEach((it, idx) => {
+      if(it[0] === hhmm){
+        // avoid duplicate in same minute
+        const minuteKey = now.toISOString().slice(0,16);
+        if(lastFired[idx] === minuteKey) return;
+        lastFired[idx] = minuteKey;
+        if(checklist[idx]) return; // user already done -> skip
+        fireReminder(idx);
+      }
+    });
+  }, 8000); // check every 8s
+}
+startLoop();
+
+function fireReminder(index){
+  // UI flash
+  const el = document.getElementById('task-'+index);
+  if(el) el.animate([{transform:'scale(1)'},{transform:'scale(1.02)'},{transform:'scale(1)'}],{duration:700});
+
+  // beep + vibrate
+  playBeep(1100,0.26,900);
+  setTimeout(()=>playBeep(760,0.18,600),950);
+  if(navigator.vibrate) navigator.vibrate([200,100,200]);
+
+  // transient notice
+  showNotice('⏰ ' + ROUTINE[index][1]);
+
+  // notification if granted
+  if(window.Notification && Notification.permission === 'granted'){
+    try {
+      new Notification(ROUTINE[index][1], { body: ROUTINE[index][0], silent: true, tag: 'routine-'+index+'-'+Date.now() });
+    } catch(e){}
+  }
+}
+
+/* small transient UI notice */
+function showNotice(txt){
+  const n = document.createElement('div');
+  n.textContent = txt;
+  n.style.position='fixed'; n.style.left='50%'; n.style.transform='translateX(-50%)';
+  n.style.bottom='18px'; n.style.background='#0f1724'; n.style.padding='10px 14px';
+  n.style.borderRadius='12px'; n.style.boxShadow='0 8px 20px rgba(0,0,0,0.6)'; n.style.zIndex=9999;
+  document.body.appendChild(n);
+  setTimeout(()=>{ n.style.opacity='0'; n.style.transition='opacity 400ms'; setTimeout(()=>n.remove(),500) }, 1800);
+}
+
+/* tiny helper to avoid page reload losing permission prompt state */
+if(window.Notification && Notification.permission === 'granted'){
+  remindersEnabled = true; remindersStatus.textContent = 'ON'; enableBtn.textContent = 'Reminders ON';
+}
+
+/* small onboarding tip first time */
+if(!localStorage.getItem('routine_seen_v1')){ localStorage.setItem('routine_seen_v1','1'); setTimeout(()=>showNotice('Tip: Tap "Enable Reminders" to allow sound & notifications.'),900) }
+</script>
+</body>
+</html>
